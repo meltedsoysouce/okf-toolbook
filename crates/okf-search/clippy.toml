@@ -1,0 +1,8 @@
+allow-unwrap-in-tests = true
+
+# okf-search is read-only: it only ever receives a BundleReader.
+disallowed-methods = [
+  { path = "std::fs::write", reason = "okf-search is read-only; writes go through okf_store::BundleWriter." },
+  { path = "std::fs::remove_file", reason = "okf-search is read-only; writes go through okf_store::BundleWriter." },
+  { path = "std::fs::create_dir_all", reason = "okf-search is read-only; writes go through okf_store::BundleWriter." },
+]

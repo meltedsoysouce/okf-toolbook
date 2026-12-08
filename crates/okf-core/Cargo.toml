@@ -1,0 +1,18 @@
+[package]
+name = "okf-core"
+description = "Pure OKF v0.3 domain types, frontmatter/markdown parsing, trust and freshness calculations."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+percent-encoding.workspace = true
+pulldown-cmark.workspace = true
+saphyr.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+time.workspace = true
+
+[lints]
+workspace = true

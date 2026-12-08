@@ -1,0 +1,17 @@
+allow-unwrap-in-tests = true
+
+disallowed-types = [
+  { path = "std::path::Path", reason = "Use okf_core::BundleRelPath inside pure crates; OS paths belong in okf-store." },
+  { path = "std::path::PathBuf", reason = "Use okf_core::BundleRelPath inside pure crates; OS paths belong in okf-store." },
+  { path = "std::fs::File", reason = "Filesystem I/O is restricted to okf-store." },
+]
+
+disallowed-methods = [
+  { path = "std::time::SystemTime::now", reason = "Inject current time via okf_core::Now from okf-cli." },
+  { path = "time::OffsetDateTime::now_utc", reason = "Inject current time via okf_core::Now from okf-cli." },
+  { path = "std::env::current_dir", reason = "Resolve cwd in okf-cli only." },
+  { path = "std::env::var", reason = "Read environment variables in okf-cli only." },
+  { path = "std::fs::read_to_string", reason = "Filesystem I/O is restricted to okf-store." },
+  { path = "std::fs::write", reason = "Filesystem I/O is restricted to okf-store." },
+  { path = "std::fs::read", reason = "Filesystem I/O is restricted to okf-store." },
+]

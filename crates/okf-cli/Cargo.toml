@@ -1,0 +1,31 @@
+[package]
+name = "okf-cli"
+description = "The okf command-line interface for authoring, linting, and searching OKF v0.3 bundles."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "okf"
+path = "src/main.rs"
+
+[dependencies]
+okf-core.workspace = true
+okf-lint.workspace = true
+okf-search.workspace = true
+okf-store.workspace = true
+camino.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+time.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+tempfile.workspace = true
+toml.workspace = true
+
+[lints]
+workspace = true

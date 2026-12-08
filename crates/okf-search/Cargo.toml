@@ -1,0 +1,18 @@
+[package]
+name = "okf-search"
+description = "Lifecycle-aware, read-only ls/grep/read over OKF bundles."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+okf-core.workspace = true
+okf-store.workspace = true
+grep-matcher.workspace = true
+grep-regex.workspace = true
+grep-searcher.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true
