@@ -450,7 +450,9 @@ dependencies = [
  "percent-encoding",
  "pulldown-cmark",
  "saphyr",
+ "saphyr-parser",
  "serde",
+ "serde_json",
  "thiserror",
  "time",
 ]

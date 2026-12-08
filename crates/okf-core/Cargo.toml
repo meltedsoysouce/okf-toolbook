@@ -10,9 +10,15 @@ publish = false
 percent-encoding.workspace = true
 pulldown-cmark.workspace = true
 saphyr.workspace = true
+# Same version saphyr 0.4.1 depends on; needed for the span-aware event stream that
+# lets us report every duplicate key and custom tag with line numbers (SPEC §4).
+saphyr-parser = "0.4.1"
 serde.workspace = true
 thiserror.workspace = true
 time.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
