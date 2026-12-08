@@ -30,6 +30,7 @@ ignore = "0.4.35"
 percent-encoding = "2.3.2"
 pulldown-cmark = "0.13.6"
 saphyr = "0.4.1"
+saphyr-parser = "0.4.1"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 tempfile = "3.27.0"
