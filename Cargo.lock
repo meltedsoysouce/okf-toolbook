@@ -460,6 +460,7 @@ name = "okf-lint"
 version = "0.1.0"
 dependencies = [
  "okf-core",
+ "serde",
  "thiserror",
  "time",
 ]
@@ -468,12 +469,16 @@ dependencies = [
 name = "okf-search"
 version = "0.1.0"
 dependencies = [
+ "camino",
  "grep-matcher",
  "grep-regex",
  "grep-searcher",
  "okf-core",
  "okf-store",
+ "serde",
+ "tempfile",
  "thiserror",
+ "time",
 ]
 
 [[package]]
@@ -483,9 +488,11 @@ dependencies = [
  "camino",
  "ignore",
  "okf-core",
+ "percent-encoding",
  "serde",
  "tempfile",
  "thiserror",
+ "time",
  "toml",
 ]
 

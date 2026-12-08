@@ -9,10 +9,16 @@ publish = false
 [dependencies]
 okf-core.workspace = true
 okf-store.workspace = true
+camino.workspace = true
 grep-matcher.workspace = true
 grep-regex.workspace = true
 grep-searcher.workspace = true
+serde.workspace = true
 thiserror.workspace = true
+time.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true
