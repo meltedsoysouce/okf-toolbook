@@ -100,6 +100,5 @@ A Cargo workspace of five crates. `crates/okf-cli/tests/arch_dag.rs` fails the b
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
+cargo deny check bans licenses sources
 ```
-
-CI runs these on Ubuntu, macOS, and Windows.
