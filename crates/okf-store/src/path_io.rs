@@ -305,6 +305,16 @@ pub(crate) fn walk_bundle_files(
     canonical_root: &Path,
     bundle_root: &Utf8Path,
 ) -> Result<Vec<(BundleRelPath, Utf8PathBuf)>, StoreError> {
+    walk_bundle_files_under(canonical_root, bundle_root, None)
+}
+
+/// Like [`walk_bundle_files`], but only files inside directory `scope` are returned and
+/// directories that cannot contain it are never entered.
+pub(crate) fn walk_bundle_files_under(
+    canonical_root: &Path,
+    bundle_root: &Utf8Path,
+    scope: Option<&BundleRelPath>,
+) -> Result<Vec<(BundleRelPath, Utf8PathBuf)>, StoreError> {
     let mut active_ancestors = BTreeSet::new();
     active_ancestors.insert(canonical_root.to_path_buf());
     let mut files = Vec::new();
@@ -312,6 +322,7 @@ pub(crate) fn walk_bundle_files(
         canonical_root,
         bundle_root,
         "",
+        scope.map(BundleRelPath::as_str),
         &mut active_ancestors,
         &mut files,
     )?;
@@ -323,6 +334,7 @@ fn walk_dir_recursive(
     canonical_root: &Path,
     dir_full: &Utf8Path,
     rel_prefix: &str,
+    scope: Option<&str>,
     active_ancestors: &mut BTreeSet<PathBuf>,
     out: &mut Vec<(BundleRelPath, Utf8PathBuf)>,
 ) -> Result<(), StoreError> {
@@ -343,6 +355,26 @@ fn walk_dir_recursive(
 
         // SPEC §3.2 rule 4: skip any file or directory starting with `.`
         if name.starts_with('.') {
+            continue;
+        }
+
+        let child_rel = if rel_prefix.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{rel_prefix}/{name}")
+        };
+        let inside_scope = scope.is_none_or(|dir| {
+            child_rel
+                .strip_prefix(dir)
+                .is_some_and(|rest| rest.starts_with('/'))
+        });
+        let toward_scope = scope.is_some_and(|dir| {
+            dir == child_rel
+                || dir
+                    .strip_prefix(child_rel.as_str())
+                    .is_some_and(|rest| rest.starts_with('/'))
+        });
+        if !inside_scope && !toward_scope {
             continue;
         }
 
@@ -376,12 +408,6 @@ fn walk_dir_recursive(
                 source,
             })?;
 
-        let child_rel = if rel_prefix.is_empty() {
-            name.to_owned()
-        } else {
-            format!("{rel_prefix}/{name}")
-        };
-
         if target_meta.is_dir() {
             if !active_ancestors.insert(canon.clone()) {
                 return Err(StoreError::SymlinkLoop { path: child_full });
@@ -390,12 +416,13 @@ fn walk_dir_recursive(
                 canonical_root,
                 &child_full,
                 &child_rel,
+                scope,
                 active_ancestors,
                 out,
             );
             active_ancestors.remove(&canon);
             res?;
-        } else if target_meta.is_file() {
+        } else if target_meta.is_file() && inside_scope {
             let rel = BundleRelPath::new(&child_rel)?;
             out.push((rel, child_full));
         }

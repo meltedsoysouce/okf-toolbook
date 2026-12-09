@@ -130,6 +130,13 @@ pub enum StoreError {
         requested: BundleRelPath,
     },
 
+    /// A file changed on disk after it was loaded, so planned byte offsets no longer apply.
+    #[error("`{path}` changed on disk since it was loaded; rerun the command")]
+    ConcurrentModification {
+        /// File whose current bytes differ from the loaded snapshot.
+        path: BundleRelPath,
+    },
+
     /// Pure domain validation error from `okf-core`.
     #[error(transparent)]
     Core(#[from] CoreError),

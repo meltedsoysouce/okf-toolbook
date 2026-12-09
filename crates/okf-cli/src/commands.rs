@@ -169,23 +169,24 @@ pub(crate) fn lint(ctx: &Context, args: &LintArgs) -> Result<Output, CliError> {
         Some(writer) => writer.reader().clone(),
         None => ctx.reader()?,
     };
-    let run = |reader: &BundleReader| -> Result<(LintReport, LintOptions), CliError> {
+    let run = |reader: &BundleReader| -> Result<(LintReport, LintOptions, _), CliError> {
         let loaded = reader.load_bundle()?;
         let options = LintOptions {
             ignored_paths: loaded.ignored_paths,
             strict: args.strict,
             fail_on_stale: args.fail_on_stale,
         };
-        Ok((check_bundle(&loaded.snapshot, ctx.now, &options), options))
+        let report = check_bundle(&loaded.snapshot, ctx.now, &options);
+        Ok((report, options, loaded.raw_markdown))
     };
 
-    let (mut report, mut options) = run(&reader)?;
+    let (mut report, mut options, raw_markdown) = run(&reader)?;
     let mut fixed_files = Vec::new();
     if let Some(writer) = &writer {
         let plan = report.fix_plan();
         if !plan.is_empty() {
-            fixed_files = writer.apply_replacements(&plan)?;
-            (report, options) = run(&reader)?;
+            fixed_files = writer.apply_replacements(&raw_markdown, &plan)?;
+            (report, options, _) = run(&reader)?;
         }
     }
     let passed = !report.should_fail(&options);

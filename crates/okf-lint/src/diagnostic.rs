@@ -40,7 +40,7 @@ pub enum RuleCode {
     Okf102,
     /// A footnote reference has no matching `sources[].id` (SPEC §4.2, §5.1).
     Okf103,
-    /// An in-bundle link or path field points at nothing (SPEC §6).
+    /// An in-bundle link or path field points at nothing or has unencoded whitespace (SPEC §6).
     Okf104,
     /// A non-reserved `.md` file is not a concept (SPEC §3.2 rule 2).
     Okf105,

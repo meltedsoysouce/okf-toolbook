@@ -531,6 +531,33 @@ fn okf104_broken_in_bundle_targets() {
 }
 
 #[test]
+fn okf104_unencoded_whitespace_in_bundle_references() {
+    let report = lint(
+        &[
+            (
+                "a.md",
+                "---\ntype: A\nresource: https://example.com/a b\nsources:\n  - resource: all queries in BigQuery project X\n  - resource: my concept.md\n  - resource: my%20concept.md\nexecutor:\n  resource: run me.sh\n---\n[ok](my%20concept.md) [bad](<my concept.md>) [ext](<https://x.test/a b>)\n",
+            ),
+            ("my concept.md", "---\ntype: A\n---\n"),
+            ("run me.sh", "echo\n"),
+        ],
+        &[],
+    );
+    let okf104: Vec<_> = with_code(&report, RuleCode::Okf104)
+        .iter()
+        .map(|d| (d.field.clone(), d.message.contains("unencoded whitespace")))
+        .collect();
+    assert_eq!(
+        okf104,
+        vec![
+            (Some("sources[1].resource".to_owned()), true),
+            (Some("executor.resource".to_owned()), true),
+            (None, true),
+        ]
+    );
+}
+
+#[test]
 fn okf105_unmanaged_markdown_and_ignored_paths() {
     let files = [
         ("README.md", "# Readme\n"),
@@ -597,6 +624,24 @@ fn okf106_case_collisions() {
             .message
             .contains("`notes/alpha.md`")
     );
+}
+
+#[test]
+fn okf106_directory_segments_that_differ_only_by_case() {
+    let report = lint(
+        &[
+            ("Notes/a.md", "---\ntype: A\n---\n"),
+            ("Notes/c.md", "---\ntype: A\n---\n"),
+            ("notes/b.md", "---\ntype: A\n---\n"),
+            ("notes2/d.md", "---\ntype: A\n---\n"),
+        ],
+        &[],
+    );
+    let okf106 = with_code(&report, RuleCode::Okf106);
+    let paths: Vec<_> = okf106.iter().map(|d| d.path.to_string()).collect();
+    assert_eq!(paths, vec!["Notes/a.md", "notes/b.md"]);
+    assert!(okf106[0].message.contains("directory `Notes/`"));
+    assert!(okf106[0].message.contains("`notes/` (`notes/b.md`)"));
 }
 
 #[test]

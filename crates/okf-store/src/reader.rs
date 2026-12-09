@@ -1,6 +1,7 @@
 //! Read-only bundle handle (`BundleReader`) for `okf-lint` and `okf-search`.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::BufRead as _;
 use std::path::{Path, PathBuf};
 
 use camino::{Utf8Path, Utf8PathBuf};
@@ -8,7 +9,9 @@ use okf_core::{BundleRelPath, BundleSnapshot, ParsedFile, parse_file, parse_fron
 
 use crate::config::{IgnoreGlobSet, VaultConfig};
 use crate::error::StoreError;
-use crate::path_io::{discover_bundle_root, verify_contained_path, walk_bundle_files};
+use crate::path_io::{
+    discover_bundle_root, verify_contained_path, walk_bundle_files, walk_bundle_files_under,
+};
 
 /// A full in-memory load of an OKF bundle produced by [`BundleReader::load_bundle`].
 #[derive(Debug, Clone, Default)]
@@ -166,7 +169,7 @@ impl BundleReader {
     }
 
     /// Lightweight frontmatter-only scan over all `.md` files in deterministic
-    /// [`BundleRelPath`] order (powers `okf ls` and `okf grep`).
+    /// [`BundleRelPath`] order, keeping the raw text (powers `okf grep`).
     ///
     /// # Errors
     /// Returns [`StoreError`] if traversal encounters a non-UTF-8 filename, an escaping symlink,
@@ -195,4 +198,55 @@ impl BundleReader {
 
         Ok(records)
     }
+
+    /// Frontmatter-only parse of every `.md` file, reading each file only up to the line that
+    /// closes its leading `---` block (powers `okf ls`). Markdown bodies are never read.
+    ///
+    /// With `folder_prefix`, only files inside that directory are returned and directories
+    /// that cannot contain it are not traversed.
+    ///
+    /// # Errors
+    /// Returns [`StoreError`] if traversal encounters a non-UTF-8 filename, an escaping symlink,
+    /// a directory symlink loop, or an unreadable or non-UTF-8 frontmatter block.
+    pub fn scan_frontmatter_headers(
+        &self,
+        folder_prefix: Option<&BundleRelPath>,
+    ) -> Result<Vec<ParsedFile>, StoreError> {
+        let files = walk_bundle_files_under(&self.canonical_root, &self.root, folder_prefix)?;
+        let mut parsed = Vec::new();
+        for (rel_path, full_path) in files {
+            if !rel_path.is_markdown() {
+                continue;
+            }
+            let header = read_frontmatter_header(&full_path).map_err(|source| StoreError::Io {
+                path: full_path,
+                source,
+            })?;
+            parsed.push(parse_frontmatter_only(&rel_path, &header));
+        }
+        Ok(parsed)
+    }
+}
+
+/// The leading `---` ... `---` block of `path`, including both delimiter lines, or just the
+/// first line when the file does not open a frontmatter block.
+fn read_frontmatter_header(path: &Utf8Path) -> std::io::Result<String> {
+    let mut reader = std::io::BufReader::new(std::fs::File::open(path.as_std_path())?);
+    let mut header = String::new();
+    reader.read_line(&mut header)?;
+    let opener = header.strip_prefix('\u{feff}').unwrap_or(&header);
+    if opener != "---\n" && opener != "---\r\n" {
+        return Ok(header);
+    }
+    loop {
+        let start = header.len();
+        if reader.read_line(&mut header)? == 0 || is_delimiter(&header[start..]) {
+            return Ok(header);
+        }
+    }
+}
+
+fn is_delimiter(line: &str) -> bool {
+    let line = line.strip_suffix('\n').unwrap_or(line);
+    line.strip_suffix('\r').unwrap_or(line) == "---"
 }

@@ -8,7 +8,7 @@ use okf_store::{BundleReader, normalize_os_rel_input};
 use serde::Serialize;
 
 use crate::error::SearchError;
-use crate::summary::{SkipReason, concept_records, effective_title};
+use crate::summary::{SkipReason, effective_title};
 
 /// Parameters for [`list_concepts`].
 #[derive(Debug, Clone, Default)]
@@ -102,15 +102,13 @@ pub fn list_concepts(
     let folder = normalize_folder(req.folder.as_deref())?;
     let mut report = ListReport::default();
 
-    for record in concept_records(reader)? {
-        let Some(doc) = record.parsed.concept() else {
-            continue;
-        };
-        if let Some(dir) = &folder
-            && !record.path.is_inside_dir(dir.as_str())
-        {
+    for parsed in reader.scan_frontmatter_headers(folder.as_ref())? {
+        if reader.is_ignored(&parsed.path) {
             continue;
         }
+        let Some(doc) = parsed.concept() else {
+            continue;
+        };
         let verdict = evaluate_visibility(doc, now, &req.policy);
         let VisibilityVerdict::Include { stale_warning } = verdict else {
             if let Some(reason) = SkipReason::from_verdict(verdict) {
@@ -120,8 +118,8 @@ pub fn list_concepts(
         };
         let fm = &doc.frontmatter;
         report.items.push(ConceptSummary {
-            effective_title: effective_title(&record.path, doc),
-            path: record.path.clone(),
+            effective_title: effective_title(&parsed.path, doc),
+            path: parsed.path.clone(),
             id: doc.id.clone(),
             type_name: fm.type_name.clone(),
             title: fm.title.clone(),

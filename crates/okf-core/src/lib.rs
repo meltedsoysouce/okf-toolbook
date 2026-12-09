@@ -31,5 +31,5 @@ pub use model::{
 pub use parse::{
     BundleEntry, ConceptDoc, ParsedFile, parse_file, parse_frontmatter_only, split_frontmatter,
 };
-pub use path::{BundleRelPath, ConceptId, ResolvedRef};
+pub use path::{BundleRelPath, CaseCollision, ConceptId, ResolvedRef, case_collisions};
 pub use visibility::{StaleMode, VisibilityPolicy, VisibilityVerdict, evaluate_visibility};

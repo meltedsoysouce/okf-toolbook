@@ -509,7 +509,11 @@ fn apply_replacements_rewrites_losslessly_and_aborts_cleanly_on_invalid_plan() -
         target_rel.clone(),
         vec![(0..9999, "out of bounds".to_owned())],
     );
-    assert!(writer.apply_replacements(&bad_plan).is_err());
+    assert!(
+        writer
+            .apply_replacements(&loaded.raw_markdown, &bad_plan)
+            .is_err()
+    );
     assert_eq!(writer.reader().read_text(&source_rel)?, raw_source);
 
     // Now apply the valid plan and verify frontmatter is preserved byte-for-byte.
@@ -518,7 +522,7 @@ fn apply_replacements_rewrites_losslessly_and_aborts_cleanly_on_invalid_plan() -
         source_rel.clone(),
         vec![(wikilinks[0].byte_range.clone(), replacement)],
     );
-    let modified = writer.apply_replacements(&good_plan)?;
+    let modified = writer.apply_replacements(&loaded.raw_markdown, &good_plan)?;
     assert_eq!(modified, vec![source_rel.clone()]);
 
     let updated_source = writer.reader().read_text(&source_rel)?;
@@ -531,5 +535,109 @@ fn apply_replacements_rewrites_losslessly_and_aborts_cleanly_on_invalid_plan() -
             "Read [the target](../notes/Target%20Note.md#Target) and `[[Target Note]]`.\n"
         )
     );
+    Ok(())
+}
+
+#[test]
+fn apply_replacements_aborts_on_external_edit_without_touching_any_file() -> TestResult {
+    let (_tmp, root) = utf8_tempdir()?;
+    let writer = BundleWriter::open(&root)?;
+    let a = BundleRelPath::new("a.md")?;
+    let b = BundleRelPath::new("b.md")?;
+    writer.write_atomic(&a, "---\ntype: Note\n---\nsee [[b]]\n")?;
+    writer.write_atomic(&b, "---\ntype: Note\n---\nsee [[a]]\n")?;
+    let loaded = writer.reader().load_bundle()?;
+
+    let link = "---\ntype: Note\n---\nsee ".len();
+    let mut plan = BTreeMap::new();
+    plan.insert(a.clone(), vec![(link..link + 5, "[b](b.md)".to_owned())]);
+    plan.insert(b.clone(), vec![(link..link + 5, "[a](a.md)".to_owned())]);
+
+    // Obsidian Sync rewrites `b.md` after the snapshot was taken.
+    let synced_b = "---\ntype: Note\n---\nsynced text, then [[a]]\n";
+    std::fs::write(root.join("b.md"), synced_b)?;
+
+    match writer.apply_replacements(&loaded.raw_markdown, &plan) {
+        Err(StoreError::ConcurrentModification { path }) => assert_eq!(path, b),
+        other => return Err(format!("expected ConcurrentModification, got {other:?}").into()),
+    }
+    assert_eq!(writer.reader().read_text(&a)?, loaded.raw_markdown[&a]);
+    assert_eq!(writer.reader().read_text(&b)?, synced_b);
+
+    // A path with no snapshot bytes is never edited blind.
+    let mut unsnapshotted = BTreeMap::new();
+    unsnapshotted.insert(a.clone(), loaded.raw_markdown[&a].clone());
+    let only_b: BTreeMap<_, _> = plan.into_iter().filter(|(path, _)| *path == b).collect();
+    assert!(matches!(
+        writer.apply_replacements(&unsnapshotted, &only_b),
+        Err(StoreError::ConcurrentModification { .. })
+    ));
+    Ok(())
+}
+
+#[test]
+fn create_concept_rejects_directory_segments_that_differ_only_by_case() -> TestResult {
+    let (_tmp, root) = utf8_tempdir()?;
+    let writer = BundleWriter::open(&root)?;
+    writer.write_atomic(&BundleRelPath::new("Notes/a.md")?, "---\ntype: Note\n---\n")?;
+    let now = fixed_now()?;
+
+    let req = CreateConceptRequest::new(BundleRelPath::new("notes/b.md")?, "Note");
+    assert!(matches!(
+        writer.create_concept(&req, now),
+        Err(StoreError::CaseCollision { existing, requested })
+            if existing.as_str() == "Notes/a.md" && requested.as_str() == "notes/b.md"
+    ));
+    assert!(!root.join("notes/b.md").exists());
+
+    let same_dir = CreateConceptRequest::new(BundleRelPath::new("Notes/b.md")?, "Note");
+    assert!(writer.create_concept(&same_dir, now).is_ok());
+    Ok(())
+}
+
+#[test]
+fn scan_frontmatter_headers_stops_at_closing_delimiter_and_honors_folder_prefix() -> TestResult {
+    let (_tmp, root) = utf8_tempdir()?;
+    fs::create_dir_all(root.join("projects/misc"))?;
+    fs::create_dir_all(root.join("projects/miscellany"))?;
+    fs::create_dir_all(root.join("other"))?;
+    // Invalid UTF-8 after the closing `---`: reading the body would fail.
+    let mut crlf_concept = b"\xEF\xBB\xBF---\r\ntype: Note\r\ntitle: Inside\r\n---\r\n".to_vec();
+    crlf_concept.extend_from_slice(b"body \xFF\xFE not utf-8\r\n");
+    fs::write(root.join("projects/misc/inside.md"), &crlf_concept)?;
+    fs::write(
+        root.join("projects/misc/plain.md"),
+        b"# No frontmatter\n\xFF\n",
+    )?;
+    fs::write(
+        root.join("projects/miscellany/sibling.md"),
+        "---\ntype: Note\n---\n",
+    )?;
+    fs::write(root.join("projects/top.md"), "---\ntype: Note\n---\n")?;
+    fs::write(root.join("other/far.md"), "---\ntype: Note\n---\n")?;
+    #[cfg(unix)]
+    {
+        let (_outside_tmp, outside) = utf8_tempdir()?;
+        std::os::unix::fs::symlink(
+            outside.as_std_path(),
+            root.join("other/escape").as_std_path(),
+        )?;
+    }
+    let reader = BundleReader::open(&root)?;
+
+    let scoped = reader.scan_frontmatter_headers(Some(&BundleRelPath::new("projects/misc")?))?;
+    let paths: Vec<&str> = scoped.iter().map(|f| f.path.as_str()).collect();
+    assert_eq!(paths, ["projects/misc/inside.md", "projects/misc/plain.md"]);
+    let doc = scoped[0].concept().ok_or("inside.md should be a concept")?;
+    assert_eq!(doc.frontmatter.title.as_deref(), Some("Inside"));
+    assert!(scoped[0].issues.is_empty(), "{:?}", scoped[0].issues);
+    assert!(scoped[0].markdown.is_none());
+    assert!(scoped[1].concept().is_none());
+
+    #[cfg(unix)]
+    assert!(matches!(
+        reader.scan_frontmatter_headers(None),
+        Err(StoreError::SymlinkEscapesBundle { .. })
+    ));
     Ok(())
 }

@@ -343,10 +343,20 @@ impl Collector<'_> {
             self.body_offset,
             &self.line_index,
         );
+        // SPEC §10.3: the heading is ATX (`#`-prefixed) at any level; Setext does not count.
+        let body = self.body;
+        let body_offset = self.body_offset;
+        let is_atx = |s: &HeadingSection| {
+            body[s.byte_range.start - body_offset..]
+                .trim_start_matches([' ', '\t'])
+                .starts_with('#')
+        };
         out.inline_computation_block = self.fenced_blocks.into_iter().find(|block| {
-            out.sections
-                .iter()
-                .any(|s| s.title == "Computation" && s.byte_range.contains(&block.byte_range.start))
+            out.sections.iter().any(|s| {
+                s.title == "Computation"
+                    && is_atx(s)
+                    && s.byte_range.contains(&block.byte_range.start)
+            })
         });
         out
     }
@@ -510,6 +520,19 @@ mod tests {
         assert_eq!(block.code, "SELECT 1\n");
         assert_eq!(block.info, "sql");
         assert_eq!(block.start_line, 11);
+    }
+
+    #[test]
+    fn setext_computation_heading_is_not_an_inline_computation() {
+        let setext = analyze("Computation\n===========\n\n```sql\nSELECT 1\n```\n");
+        assert_eq!(setext.sections[0].title, "Computation");
+        assert_eq!(setext.inline_computation_block, None);
+
+        let atx = analyze("  ### Computation\n\n```sql\nSELECT 1\n```\n");
+        assert_eq!(
+            atx.inline_computation_block.map(|b| b.code).as_deref(),
+            Some("SELECT 1\n")
+        );
     }
 
     #[test]

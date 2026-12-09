@@ -5,7 +5,7 @@
 //! that actually match the pattern are reported in [`GrepReport::skipped`], so an
 //! agent never mistakes "all matches are stale" for "nothing exists".
 
-use grep_matcher::Matcher;
+use grep_matcher::{LineTerminator, Matcher};
 use grep_regex::{RegexMatcher, RegexMatcherBuilder};
 use grep_searcher::{Searcher, SearcherBuilder, Sink, SinkContext, SinkMatch};
 use okf_core::{
@@ -146,6 +146,7 @@ pub fn grep_bundle(
         .map(|glob| IgnoreGlobSet::new(std::slice::from_ref(glob)))
         .transpose()?;
     let mut searcher = SearcherBuilder::new()
+        .line_terminator(LineTerminator::crlf())
         .line_number(true)
         .before_context(req.before_context)
         .after_context(req.after_context)
@@ -212,7 +213,7 @@ fn build_matcher(req: &GrepRequest) -> Result<RegexMatcher, SearchError> {
     RegexMatcherBuilder::new()
         .fixed_strings(req.fixed_strings)
         .case_insensitive(req.case_insensitive)
-        .line_terminator(Some(b'\n'))
+        .crlf(true)
         .build(&req.pattern)
         .map_err(|err| SearchError::InvalidPattern {
             pattern: req.pattern.clone(),

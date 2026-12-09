@@ -1,12 +1,13 @@
 //! The rules. Each `check_*` function appends diagnostics for one concern.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use okf_core::parse::UnmanagedReason;
 use okf_core::yaml::YamlNode;
 use okf_core::{
     Attestability, AttestabilityGap, BundleEntry, BundleRelPath, BundleSnapshot, ConceptDoc,
     Freshness, LifecycleStatus, Now, ParseIssueKind, ParsedFile, ResolvedRef, WikilinkResolution,
+    case_collisions,
 };
 
 use crate::diagnostic::{Diagnostic, FixEdit, LintOptions, LintReport, RuleCode};
@@ -130,6 +131,17 @@ fn check_body_links(file: &ParsedFile, snapshot: &BundleSnapshot, out: &mut Vec<
         .chain(md.images.iter().map(|l| ("image", l)))
     {
         let line = Some(link.line);
+        if is_bundle_ref(&link.resolved) && has_unencoded_whitespace(&link.raw_target) {
+            out.push(Diagnostic::new(
+                &file.path,
+                line,
+                RuleCode::Okf104,
+                format!(
+                    "{kind} target {:?} contains unencoded whitespace; percent-encode it (`%20`) (SPEC §6)",
+                    link.raw_target
+                ),
+            ));
+        }
         match &link.resolved {
             ResolvedRef::EscapesBundle { raw } => out.push(Diagnostic::new(
                 &file.path,
@@ -153,6 +165,19 @@ fn check_body_links(file: &ParsedFile, snapshot: &BundleSnapshot, out: &mut Vec<
     }
 }
 
+/// A reference into the bundle, which SPEC §6 requires to be an RFC 3986 URI reference.
+fn is_bundle_ref(resolved: &ResolvedRef) -> bool {
+    matches!(
+        resolved,
+        ResolvedRef::InBundle { .. } | ResolvedRef::BundleRoot { .. }
+    )
+}
+
+/// URI references cannot contain literal whitespace; spaces are written `%20` (SPEC §6).
+fn has_unencoded_whitespace(raw: &str) -> bool {
+    raw.trim().contains(char::is_whitespace)
+}
+
 /// A path-valued frontmatter field with its dotted name and line.
 struct PathField<'a> {
     field: String,
@@ -160,6 +185,8 @@ struct PathField<'a> {
     line: Option<usize>,
     /// Whether OKF104 applies when the target is missing.
     check_exists: bool,
+    /// Whether the value must be a URI reference; `false` for prose scope descriptors (SPEC §5.1).
+    uri_ref: bool,
 }
 
 fn node_line(root: &YamlNode, keys: &[&str]) -> Option<usize> {
@@ -193,6 +220,7 @@ fn path_fields(doc: &ConceptDoc) -> Vec<PathField<'_>> {
             raw,
             line: node_line(root, &["resource"]),
             check_exists: false,
+            uri_ref: true,
         });
     }
     for (i, source) in fm.sources.iter().enumerate() {
@@ -201,6 +229,7 @@ fn path_fields(doc: &ConceptDoc) -> Vec<PathField<'_>> {
             raw: &source.resource,
             line: Some(source.line),
             check_exists: looks_like_bundle_path(&source.resource),
+            uri_ref: looks_like_bundle_path(&source.resource),
         });
     }
     if let Some(raw) = &fm.computation {
@@ -210,6 +239,7 @@ fn path_fields(doc: &ConceptDoc) -> Vec<PathField<'_>> {
             line: node_line(root, &["computation"]),
             // For Attested Computations a missing file is OKF006.
             check_exists: !fm.is_attested_computation(),
+            uri_ref: true,
         });
     }
     if let Some(raw) = fm.executor.as_ref().and_then(|e| e.resource.as_deref()) {
@@ -218,6 +248,7 @@ fn path_fields(doc: &ConceptDoc) -> Vec<PathField<'_>> {
             raw,
             line: node_line(root, &["executor", "resource"]),
             check_exists: true,
+            uri_ref: true,
         });
     }
     if let Some(raw) = fm.attester.as_ref().and_then(|a| a.resource.as_deref()) {
@@ -226,6 +257,7 @@ fn path_fields(doc: &ConceptDoc) -> Vec<PathField<'_>> {
             raw,
             line: node_line(root, &["attester", "resource"]),
             check_exists: true,
+            uri_ref: true,
         });
     }
     if let Some(raw) = &fm.superseded_by {
@@ -235,6 +267,7 @@ fn path_fields(doc: &ConceptDoc) -> Vec<PathField<'_>> {
             line: node_line(root, &["superseded_by"]),
             // Existence of the replacement is OKF102.
             check_exists: false,
+            uri_ref: true,
         });
     }
     fields
@@ -248,7 +281,22 @@ fn check_path_fields(
     out: &mut Vec<Diagnostic>,
 ) {
     for pf in path_fields(doc) {
-        match ResolvedRef::resolve(&file.path, pf.raw) {
+        let resolved = ResolvedRef::resolve(&file.path, pf.raw);
+        if pf.uri_ref && is_bundle_ref(&resolved) && has_unencoded_whitespace(pf.raw) {
+            out.push(
+                Diagnostic::new(
+                    &file.path,
+                    pf.line,
+                    RuleCode::Okf104,
+                    format!(
+                        "`{}` value {:?} contains unencoded whitespace; percent-encode it (`%20`) (SPEC §6)",
+                        pf.field, pf.raw
+                    ),
+                )
+                .with_field(Some(pf.field.clone())),
+            );
+        }
+        match resolved {
             ResolvedRef::EscapesBundle { raw } => out.push(
                 Diagnostic::new(
                     &file.path,
@@ -545,25 +593,35 @@ fn check_wikilinks(snapshot: &BundleSnapshot, file: &ParsedFile, out: &mut Vec<D
     }
 }
 
-/// OKF106: paths that differ only by case collide on macOS and Windows (SPEC §6).
+/// OKF106: paths or directories that differ only by case collide on macOS and Windows (SPEC §6).
+/// A directory clash is reported once, on the first file under each spelling.
 fn check_case_collisions(snapshot: &BundleSnapshot, out: &mut Vec<Diagnostic>) {
-    let mut groups: BTreeMap<String, Vec<&BundleRelPath>> = BTreeMap::new();
-    for path in snapshot.files().keys().chain(snapshot.assets()) {
-        groups.entry(path.case_fold_key()).or_default().push(path);
-    }
-    for paths in groups.values().filter(|paths| paths.len() > 1) {
-        for path in paths {
-            let others = paths
+    for collision in case_collisions(snapshot.files().keys().chain(snapshot.assets())) {
+        let file_level = collision.is_file_level();
+        for (spelling, path) in &collision.variants {
+            let others = collision
+                .variants
                 .iter()
-                .filter(|other| *other != path)
-                .map(|other| format!("`{other}`"))
+                .filter(|(other, _)| other != spelling)
+                .map(|(other, first)| {
+                    if file_level {
+                        format!("`{other}`")
+                    } else {
+                        format!("`{other}/` (`{first}`)")
+                    }
+                })
                 .collect::<Vec<_>>()
                 .join(", ");
+            let subject = if file_level {
+                "path".to_owned()
+            } else {
+                format!("directory `{spelling}/`")
+            };
             out.push(Diagnostic::new(
                 path,
                 None,
                 RuleCode::Okf106,
-                format!("path differs only by case from {others}; they collide on case-insensitive file systems (SPEC §6)"),
+                format!("{subject} differs only by case from {others}; they collide on case-insensitive file systems (SPEC §6)"),
             ));
         }
     }

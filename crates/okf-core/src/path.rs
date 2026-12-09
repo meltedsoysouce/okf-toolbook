@@ -1,5 +1,6 @@
 //! Bundle-relative paths, concept IDs, and link / path-field resolution (SPEC §2, §6).
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use percent_encoding::{AsciiSet, CONTROLS, percent_decode_str, utf8_percent_encode};
@@ -378,6 +379,64 @@ pub fn relative_link(from: &BundleRelPath, to: &BundleRelPath) -> String {
     parts.join("/")
 }
 
+/// Spellings of one path or directory that differ only by letter case and so merge on
+/// case-insensitive file systems (SPEC §6).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CaseCollision<'a> {
+    /// Each colliding spelling (`Notes`, `notes/a.md`, ...), sorted, paired with the first
+    /// input path at or under it.
+    pub variants: Vec<(&'a str, &'a BundleRelPath)>,
+}
+
+impl CaseCollision<'_> {
+    /// Whether every variant is a whole path rather than a directory.
+    #[must_use]
+    pub fn is_file_level(&self) -> bool {
+        self.variants
+            .iter()
+            .all(|(spelling, path)| *spelling == path.as_str())
+    }
+}
+
+/// Find every case collision among `paths`, at file and directory level.
+///
+/// Two spellings collide when they sit in the same directory (identical raw parent) and their
+/// last segments differ only by case. Clashes below an already colliding directory are not
+/// reported again, so `Notes/a.md` vs `notes/a.md` is one directory collision.
+#[must_use]
+pub fn case_collisions<'a>(
+    paths: impl IntoIterator<Item = &'a BundleRelPath>,
+) -> Vec<CaseCollision<'a>> {
+    // (raw parent, folded last segment) -> raw spelling -> first path under it.
+    let mut groups: BTreeMap<(&str, String), BTreeMap<&str, &BundleRelPath>> = BTreeMap::new();
+    for path in paths {
+        let raw = path.as_str();
+        let ends = raw
+            .match_indices('/')
+            .map(|(i, _)| i)
+            .chain(std::iter::once(raw.len()));
+        let mut parent_end: usize = 0;
+        for end in ends {
+            let parent = &raw[..parent_end.saturating_sub(1)];
+            let segment = &raw[parent_end..end];
+            let first = groups
+                .entry((parent, segment.to_lowercase()))
+                .or_default()
+                .entry(&raw[..end])
+                .or_insert(path);
+            *first = (*first).min(path);
+            parent_end = end + 1;
+        }
+    }
+    groups
+        .into_values()
+        .filter(|variants| variants.len() > 1)
+        .map(|variants| CaseCollision {
+            variants: variants.into_iter().collect(),
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -430,6 +489,34 @@ mod tests {
         assert!(!p("myindex.md").is_reserved());
         assert!(p("a/log.md").to_concept_id().is_none());
         assert!(p("image.png").to_concept_id().is_none());
+    }
+
+    #[test]
+    fn case_collisions_cover_directories_once() {
+        let paths = [
+            p("Notes/a.md"),
+            p("notes/b.md"),
+            p("Notes/X.md"),
+            p("Notes/x.md"),
+            p("Docs/a.md"),
+            p("docs2/a.md"),
+        ];
+        let found = case_collisions(&paths);
+        let spellings: Vec<Vec<&str>> = found
+            .iter()
+            .map(|c| c.variants.iter().map(|(s, _)| *s).collect())
+            .collect();
+        assert_eq!(
+            spellings,
+            vec![vec!["Notes", "notes"], vec!["Notes/X.md", "Notes/x.md"]]
+        );
+        assert_eq!(found[0].variants[0].1, &p("Notes/X.md"));
+        assert!(!found[0].is_file_level());
+        assert!(found[1].is_file_level());
+        assert_eq!(
+            case_collisions(&[p("Notes/A.md"), p("notes/a.md")]).len(),
+            1
+        );
     }
 
     #[test]

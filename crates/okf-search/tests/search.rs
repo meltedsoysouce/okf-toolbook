@@ -409,6 +409,29 @@ fn frontmatter_search_glob_and_caps() {
 }
 
 #[test]
+fn end_anchored_pattern_matches_crlf_lines() {
+    let v = vault(&[(
+        "windows.md",
+        "---\r\ntype: Note\r\n---\r\nSigned the contract\r\ncontract renewal pending\r\n",
+    )]);
+    let report = grep(
+        &v,
+        &GrepRequest {
+            pattern: "contract$".into(),
+            ..GrepRequest::default()
+        },
+    );
+    assert_eq!(
+        paths(report.matches.iter().map(|m| &m.path)),
+        ["windows.md"]
+    );
+    let lines = &report.matches[0].lines;
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].line_number, 4);
+    assert_eq!(lines[0].text, "Signed the contract");
+}
+
+#[test]
 fn list_concepts_progressive_disclosure() {
     let v = mixed_vault();
     let all = list_concepts(&v.reader, now(), &ListRequest::default()).unwrap();

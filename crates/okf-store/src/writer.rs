@@ -13,7 +13,7 @@ use okf_core::markdown::escape_link_text;
 use okf_core::path::relative_link;
 use okf_core::{
     BundleEntry, BundleRelPath, ConceptId, LifecycleStatus, Now, OkfTimestamp, RootIndexMeta,
-    parse_frontmatter_only,
+    case_collisions, parse_frontmatter_only,
 };
 use serde::Serialize;
 use tempfile::NamedTempFile;
@@ -334,15 +334,7 @@ impl BundleWriter {
 
         // Scan existing bundle files for cross-OS case collisions (SPEC §6) and exact duplicates.
         let existing_files = walk_bundle_files(self.reader.canonical_root(), self.reader.root())?;
-        let requested_fold = target.case_fold_key();
-        for (existing, _) in &existing_files {
-            if *existing != target && existing.case_fold_key() == requested_fold {
-                return Err(StoreError::CaseCollision {
-                    existing: existing.clone(),
-                    requested: target,
-                });
-            }
-        }
+        reject_case_collision(existing_files.iter().map(|(path, _)| path), &target)?;
         if !req.overwrite
             && existing_files
                 .iter()
@@ -432,14 +424,17 @@ impl BundleWriter {
     /// Apply deterministic byte-range replacements across multiple bundle files atomically
     /// (powers `okf lint --fix`).
     ///
-    /// All edits across all files in `plan` are validated in memory before any file is written
-    /// to disk. Returns the sorted list of modified paths.
+    /// `plan` offsets index into `expected_originals[path]`, the bytes the plan was computed
+    /// from. Every file is re-read and compared with its expected original, and every edit is
+    /// validated in memory, before any file is written. Returns the sorted list of modified paths.
     ///
     /// # Errors
-    /// Returns [`StoreError`] if any file cannot be read, any byte range is invalid or
-    /// overlapping, or any atomic write fails.
+    /// Returns [`StoreError::ConcurrentModification`] if a planned file is missing from
+    /// `expected_originals` or its bytes on disk differ from it, and other [`StoreError`]s if any
+    /// file cannot be read, any byte range is invalid or overlapping, or any atomic write fails.
     pub fn apply_replacements(
         &self,
+        expected_originals: &BTreeMap<BundleRelPath, String>,
         plan: &BTreeMap<BundleRelPath, Vec<(Range<usize>, String)>>,
     ) -> Result<Vec<BundleRelPath>, StoreError> {
         let mut staged: Vec<(BundleRelPath, String)> = Vec::new();
@@ -447,8 +442,11 @@ impl BundleWriter {
             if edits.is_empty() {
                 continue;
             }
-            let original = self.reader.read_text(path)?;
-            let rewritten = apply_byte_replacements(&original, edits)?;
+            let current = self.reader.read_text(path)?;
+            let Some(expected) = expected_originals.get(path).filter(|e| **e == current) else {
+                return Err(StoreError::ConcurrentModification { path: path.clone() });
+            };
+            let rewritten = apply_byte_replacements(expected, edits)?;
             staged.push((path.clone(), rewritten));
         }
 
@@ -615,6 +613,28 @@ impl BundleWriter {
 
         Ok(dest_path.to_path_buf())
     }
+}
+
+/// Reject `target` when it, or one of its directories, differs only by case from an existing
+/// path (SPEC §6 cross-OS safety).
+fn reject_case_collision<'a>(
+    existing: impl Iterator<Item = &'a BundleRelPath>,
+    target: &'a BundleRelPath,
+) -> Result<(), StoreError> {
+    let is_requested =
+        |spelling: &str| target.as_str() == spelling || target.is_inside_dir(spelling);
+    for collision in case_collisions(existing.chain(std::iter::once(target))) {
+        if !collision.variants.iter().any(|(s, _)| is_requested(s)) {
+            continue;
+        }
+        if let Some((_, existing)) = collision.variants.iter().find(|(s, _)| !is_requested(s)) {
+            return Err(StoreError::CaseCollision {
+                existing: (*existing).clone(),
+                requested: target.clone(),
+            });
+        }
+    }
+    Ok(())
 }
 
 fn non_blank_owned(value: Option<&str>) -> Option<String> {
